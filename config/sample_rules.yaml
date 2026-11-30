@@ -1,0 +1,104 @@
+# Data quality rules for the sample data in ../sample_data
+#
+# Paths are relative to this file. Run with:
+#   python -m dq_checker run config/sample_rules.yaml
+#
+# severity: fail (default) stops the pipeline; warn only flags it.
+# max_failure_pct: how many bad rows (in %) you are willing to accept.
+
+title: Sample Sales Data - Quality Report
+
+# Row counts are remembered here so row_count_change can spot sudden drops.
+history_file: ../reports/.dq_history.json
+
+datasets:
+  - name: customers
+    source:
+      type: excel
+      path: ../sample_data/customers.xlsx
+      sheet: customers
+    checks:
+      - check: columns_exist
+        columns: [customer_id, name, email, country, signup_date]
+      - check: unique
+        column: customer_id
+      - check: not_null
+        columns: [customer_id, name]
+      - check: regex
+        column: email
+        pattern: '[^@\s]+@[^@\s]+\.[A-Za-z]{2,}'
+        description: Email addresses look valid
+      - check: allowed_values
+        column: country
+        values: [US, GB, IN, DE, FR, CA]
+        severity: warn
+
+  - name: inventory
+    source:
+      type: csv
+      path: ../sample_data/inventory.csv
+    checks:
+      - check: row_count
+        min: 50
+      - check: unique
+        column: product_id
+      - check: not_null
+        columns: [product_id, product_name, category]
+      - check: in_range
+        column: stock_qty
+        min: 0
+        description: Stock can't be negative
+      - check: allowed_values
+        column: category
+        values: [Dairy, Bakery, Beverages, Frozen, Produce, Meat]
+      - check: freshness
+        column: last_updated
+        max_age_days: 2
+        severity: warn
+        description: Inventory was updated in the last 2 days
+
+  - name: sales
+    source:
+      type: csv
+      path: ../sample_data/sales.csv
+    checks:
+      - check: row_count
+        min: 100
+      - check: row_count_change
+        max_change_pct: 30
+        direction: decrease
+        severity: warn
+      - check: unique
+        column: order_id
+      - check: not_null
+        columns: [order_id, order_date, customer_id, product_id]
+      - check: valid_date
+        column: order_date
+        format: "%Y-%m-%d"
+      - check: not_in_future
+        column: order_date
+      - check: freshness
+        column: order_date
+        max_age_days: 1
+      - check: in_range
+        column: quantity
+        min: 1
+        max: 1000
+      - check: allowed_values
+        column: region
+        values: [North, South, East, West]
+      - check: allowed_values
+        column: status
+        values: [Pending, Shipped, Delivered, Cancelled]
+      - check: expression
+        expression: abs(quantity * unit_price - amount) < 0.01
+        description: amount = quantity x unit_price
+      - check: foreign_key
+        column: product_id
+        ref_dataset: inventory
+      - check: foreign_key
+        column: customer_id
+        ref_dataset: customers
+        severity: warn
+        max_failure_pct: 0.1
+        description: Customer exists (up to 0.1% unknown is tolerated)

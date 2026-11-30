@@ -1,0 +1,79 @@
+# Example rules for Microsoft Fabric. Copy this file, then replace the table
+# and column names with your own.
+#
+# Two ways to read Fabric data:
+#
+#  1. spark_table  - inside a Fabric notebook (recommended). Reads Lakehouse
+#                    tables directly. Use "lakehouse.table" or just "table"
+#                    for the notebook's default lakehouse.
+#
+#  2. fabric_sql   - from anywhere else (laptop, VM, CI) through the SQL
+#                    analytics endpoint / Warehouse connection string, which
+#                    you find in Fabric under Settings > SQL endpoint.
+#                    Needs: pip install "data-quality-checker[fabric]"
+#                    and Microsoft ODBC Driver 18 for SQL Server.
+#
+# ${NAME} is replaced by the environment variable NAME, so secrets and
+# server names don't need to be written in this file.
+
+title: Fabric Daily Data Quality
+
+# In a Fabric notebook the default lakehouse's Files area is mounted here.
+history_file: /lakehouse/default/Files/dq/history.json
+
+datasets:
+  # ---- Lakehouse table, read with Spark (inside a Fabric notebook) -------
+  - name: fact_sales
+    source:
+      type: spark_table
+      table: SalesLakehouse.fact_sales
+      # For big tables, check only recent data (Spark SQL):
+      # query: SELECT * FROM SalesLakehouse.fact_sales WHERE order_date >= date_sub(current_date(), 7)
+      # max_rows: 2000000
+    checks:
+      - check: row_count
+        min: 1
+      - check: row_count_change
+        max_change_pct: 30
+        direction: decrease
+        severity: warn
+      - check: unique
+        column: order_id
+      - check: not_null
+        columns: [order_id, order_date, customer_id]
+      - check: not_in_future
+        column: order_date
+      - check: freshness
+        column: order_date
+        max_age_days: 1
+      - check: in_range
+        column: quantity
+        min: 0
+      - check: foreign_key
+        column: customer_id
+        ref_dataset: dim_customer
+        max_failure_pct: 0.5
+        severity: warn
+
+  - name: dim_customer
+    source:
+      type: spark_table
+      table: SalesLakehouse.dim_customer
+    checks:
+      - check: unique
+        column: customer_id
+      - check: not_null
+        columns: [customer_id, customer_name]
+
+  # ---- Warehouse / SQL analytics endpoint (works outside Fabric too) -----
+  # - name: dw_orders
+  #   source:
+  #     type: fabric_sql
+  #     server: ${FABRIC_SQL_SERVER}          # xxxx.datawarehouse.fabric.microsoft.com
+  #     database: SalesWarehouse
+  #     table: dbo.orders                     # or: query: SELECT ... FROM ...
+  #     auth: default                         # default | interactive | service_principal
+  #     # service_principal reads FABRIC_CLIENT_ID / FABRIC_CLIENT_SECRET env vars
+  #   checks:
+  #     - check: not_null
+  #       column: order_id
